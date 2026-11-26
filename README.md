@@ -156,6 +156,30 @@ by `--raw`):
   through the mouth. The solver's own interface source (`dmdt`) and the loss of
   liquid volume are shown for comparison.
 
+### 3.3 Heating: comparison with the measured temperature profile
+
+Put the measured profiles in `heating/Temperature_Profiles_CSV/`, one CSV per frame,
+named `Tprofile_center_frame_<n>_t<sss>p<cc>s_....csv` (`t0012p00s` = 12.00 s), with
+the columns `y_px, y_mm, x_px, temperature_K`. `y_mm` is the height above the inner
+well bottom (upward); rows with NaN are skipped. Experiment t = 0 s is the start of the
+heater ramp.
+
+```bash
+cd heating
+python3 compare_experiment.py                       # sealed + open -> results_experiment/
+python3 compare_experiment.py --no-gif              # without the animation (faster)
+python3 compare_experiment.py --y-offset -0.2       # shift the measured heights [mm]
+python3 compare_experiment.py --cases case_open --labels open
+```
+
+The simulated temperature in the cell column on the well axis is compared with the
+measurement, which is averaged over the height of each simulation cell. Outputs:
+`profiles_snapshots.png` (profiles at several times), `profiles.gif`, `error_vs_time.png`
+(mean and RMS difference simulation - experiment, water and gas separately, split at the
+simulated water surface), `point_temperatures.png` (T vs time at fixed heights) and the
+CSV files `profiles_compared.csv`, `errors_vs_time.csv`, `point_temperatures.csv`.
+The measurement folder is listed in `.gitignore` and is not uploaded.
+
 ---
 
 ## 4. Changing parameters by hand
@@ -291,6 +315,7 @@ heating/
   case_open/                     open top
   postprocess_heating.py         results of one heating case
   compare_open_sealed.py         sealed vs open
+  compare_experiment.py          simulation vs measured axis temperature profile
   plot_setup.py                  set-up figures
   case_info.py                   reader for caseInfo.txt
 ```

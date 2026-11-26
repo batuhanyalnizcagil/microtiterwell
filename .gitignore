@@ -18,3 +18,4 @@ heating/results*/
 # Python
 __pycache__/
 *.pyc
+heating/Temperature_Profiles_CSV/
