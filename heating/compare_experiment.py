@@ -17,7 +17,9 @@ Simulation
     The temperature in the cell column on the well axis is used, at every
     written time that has an experiment frame within --max-dt seconds.
     For a cell-by-cell comparison the experiment points are averaged over the
-    height of each simulation cell.
+    height of each simulation cell. Only the water is measured, so only the
+    cells that lie completely below the simulated water surface are compared;
+    the simulated gas is not used.
 
 Usage (from this folder):
     python3 compare_experiment.py
@@ -30,10 +32,10 @@ Output in results_experiment/ :
     profiles_snapshots.png      T(height) on the axis, experiment vs simulations,
                                 at several times (--snap-times)
     profiles.gif                the same, animated over all compared times
-    error_vs_time.png           mean difference (simulation - experiment) and RMS
-                                difference vs time, in the water and in the gas
-    point_temperatures.png      temperature vs time at a few heights
-                                (bottom, mid-water, below the surface, gas)
+    error_vs_time.png           mean, RMS and largest difference (simulation -
+                                experiment) in the water vs time
+    point_temperatures.png      temperature vs time at a few heights in the water
+                                (bottom, mid-water, below the surface)
     profiles_compared.csv       per case, time and cell: height, T_exp, T_sim, difference
     errors_vs_time.csv          the error measures of error_vs_time.png
     point_temperatures.csv      the values of point_temperatures.png
@@ -152,44 +154,35 @@ def point_value(y, T, z, half_width):
 
 def compare(sim, exp_t, exp_frames, max_dt):
     """Matched simulation times with cell-averaged experiment and errors."""
-    res = dict(times=[], i_exp=[], T_exp=[], T_sim=[], water={}, gas={})
-    for key in ("water", "gas"):
-        res[key] = dict(bias=[], rms=[], n=[])
+    res = dict(times=[], i_exp=[], T_exp=[], T_sim=[], bias=[], rms=[], max_abs=[], n=[])
     for i, t in enumerate(sim["times"]):
         j = int(np.argmin(np.abs(exp_t - t)))
         if abs(exp_t[j] - t) > max_dt:
             continue
         y, T = exp_frames[j]
-        te = cell_average(y, T, sim["zf"])
+        water = sim["zf"][1:] <= sim["level"][i] * 1e3      # cells fully in the water
+        te = np.where(water, cell_average(y, T, sim["zf"]), np.nan)
         ts = sim["T"][i]
         res["times"].append(t)
         res["i_exp"].append(j)
         res["T_exp"].append(te)
         res["T_sim"].append(ts)
-        water = sim["zc"] < sim["level"][i] * 1e3
-        for key, sel in (("water", water), ("gas", ~water)):
-            d = (ts - te)[sel & np.isfinite(te)]
-            res[key]["bias"].append(d.mean() if d.size else np.nan)
-            res[key]["rms"].append(np.sqrt(np.mean(d ** 2)) if d.size else np.nan)
-            res[key]["n"].append(d.size)
-    for k in ("times", "i_exp"):
+        d = (ts - te)[np.isfinite(te)]
+        res["bias"].append(d.mean() if d.size else np.nan)
+        res["rms"].append(np.sqrt(np.mean(d ** 2)) if d.size else np.nan)
+        res["max_abs"].append(np.abs(d).max() if d.size else np.nan)
+        res["n"].append(d.size)
+    for k in res:
         res[k] = np.array(res[k])
-    res["T_exp"] = np.array(res["T_exp"])
-    res["T_sim"] = np.array(res["T_sim"])
-    for key in ("water", "gas"):
-        for m in res[key]:
-            res[key][m] = np.array(res[key][m])
     return res
 
 
 def probe_heights(info):
     """Heights [mm] of the point-temperature plot."""
     fill = info["fill_height"] * 1e3
-    h = info["well_height"] * 1e3
     return [("bottom (0.5 mm)", 0.5),
             ("mid-water (%.2f mm)" % (0.5 * fill), 0.5 * fill),
-            ("below the surface (%.2f mm)" % (fill - 0.5), fill - 0.5),
-            ("gas, mid (%.2f mm)" % (0.5 * (fill + h)), 0.5 * (fill + h))]
+            ("below the surface (%.2f mm)" % (fill - 0.5), fill - 0.5)]
 
 
 # --------------------------------------------------------------------------- #
@@ -206,8 +199,7 @@ def draw_profiles(ax, t, exp_y, exp_T, sims, h_mm, t_range):
         ax.plot(sim["T"][i] - C2K, sim["zc"], color=c, lw=1.6,
                 label="%s (t = %.0f s)" % (sim["label"], sim["times"][i]))
         ax.axhline(sim["level"][i] * 1e3, color=c, ls=":", lw=0.8)
-    ax.axhline(h_mm, color="gray", lw=0.8)
-    ax.set_ylim(0, max(h_mm, exp_y.max() if exp_y.size else h_mm) * 1.02)
+    ax.set_ylim(0, h_mm)
     ax.set_xlim(*t_range)
     ax.set_xlabel("temperature [degC]")
     ax.set_ylabel("height above the bottom [mm]")
@@ -239,7 +231,7 @@ def plot_snapshots(exp_t, exp_frames, sims, h_mm, t_range, snap, path):
     for ax in list(axes.flat)[n:]:
         ax.axis("off")
     fig.suptitle("Temperature on the well axis: experiment vs simulation "
-                 "(dotted: simulated water surface, gray: well top)", fontsize=11)
+                 "(dotted: simulated water surface; gas not measured)", fontsize=11)
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
@@ -259,13 +251,13 @@ def animate(exp_t, exp_frames, sims, results, h_mm, t_range, path, fps):
             draw_profiles(ax_p, t, y, T, sims, h_mm, t_range)
             ax_p.legend(fontsize=7, loc="upper right")
             for c, sim, res in zip(COLORS, sims, results):
-                ax_e.plot(res["times"], res["water"]["rms"], color=c,
-                          label="%s, water (RMS)" % sim["label"])
-                ax_e.plot(res["times"], res["gas"]["rms"], color=c, ls="--",
-                          label="%s, gas (RMS)" % sim["label"])
+                ax_e.plot(res["times"], res["rms"], color=c, label="%s, RMS" % sim["label"])
+                ax_e.plot(res["times"], res["bias"], color=c, ls="--",
+                          label="%s, mean" % sim["label"])
+            ax_e.axhline(0, color="k", lw=0.6)
             ax_e.axvline(t, color="k", lw=0.8)
             ax_e.set_xlabel("time [s]")
-            ax_e.set_ylabel("RMS difference simulation - experiment [K]")
+            ax_e.set_ylabel("difference simulation - experiment in the water [K]")
             ax_e.grid(alpha=0.3)
             ax_e.legend(fontsize=7, loc="upper left")
             fig.suptitle("Temperature on the well axis   |   t = %3.0f s" % t, fontsize=12)
@@ -278,20 +270,19 @@ def animate(exp_t, exp_frames, sims, results, h_mm, t_range, path, fps):
 def plot_errors(sims, results, path):
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.5))
     for c, sim, res in zip(COLORS, sims, results):
-        for key, ls in (("water", "-"), ("gas", "--")):
-            a1.plot(res["times"], res[key]["bias"], color=c, ls=ls,
-                    label="%s, %s" % (sim["label"], key))
-            a2.plot(res["times"], res[key]["rms"], color=c, ls=ls,
-                    label="%s, %s" % (sim["label"], key))
+        a1.plot(res["times"], res["bias"], color=c, label=sim["label"])
+        a2.plot(res["times"], res["rms"], color=c, label="%s, RMS" % sim["label"])
+        a2.plot(res["times"], res["max_abs"], color=c, ls="--",
+                label="%s, largest |difference|" % sim["label"])
     a1.axhline(0, color="k", lw=0.6)
     a1.set_ylabel("mean difference simulation - experiment [K]")
-    a2.set_ylabel("RMS difference simulation - experiment [K]")
+    a2.set_ylabel("RMS / largest difference [K]")
     for a in (a1, a2):
         a.set_xlabel("time [s]")
         a.grid(alpha=0.3)
         a.legend(fontsize=8)
-    fig.suptitle("Axis temperature profile: difference to the experiment "
-                 "(water / gas split at the simulated water surface)", fontsize=11)
+    fig.suptitle("Axis temperature profile in the water: difference to the experiment "
+                 "(cells below the simulated water surface)", fontsize=11)
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
@@ -338,21 +329,19 @@ def write_csvs(out, sims, results, exp_t, series):
                 i = int(np.argmin(np.abs(sim["times"] - t)))
                 lev = sim["level"][i] * 1e3
                 for z, te, ts in zip(sim["zc"], res["T_exp"][k], res["T_sim"][k]):
+                    if z >= lev:                         # gas: not measured
+                        continue
                     w.writerow([sim["label"], "%g" % t, "%.4f" % z, int(z < lev),
                                 "%.3f" % te if np.isfinite(te) else "",
                                 "%.3f" % ts,
                                 "%.3f" % (ts - te) if np.isfinite(te) else ""])
     with open(out / "errors_vs_time.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["case", "time_s", "water_mean_diff_K", "water_rms_K", "water_cells",
-                    "gas_mean_diff_K", "gas_rms_K", "gas_cells"])
+        w.writerow(["case", "time_s", "mean_diff_K", "rms_K", "max_abs_diff_K", "cells"])
         for sim, res in zip(sims, results):
             for k, t in enumerate(res["times"]):
-                w.writerow([sim["label"], "%g" % t]
-                           + ["%.3f" % res["water"]["bias"][k], "%.3f" % res["water"]["rms"][k],
-                              res["water"]["n"][k],
-                              "%.3f" % res["gas"]["bias"][k], "%.3f" % res["gas"]["rms"][k],
-                              res["gas"]["n"][k]])
+                w.writerow([sim["label"], "%g" % t, "%.3f" % res["bias"][k],
+                            "%.3f" % res["rms"][k], "%.3f" % res["max_abs"][k], res["n"][k]])
     with open(out / "point_temperatures.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["source", "probe", "height_mm", "time_s", "T_K"])
@@ -406,19 +395,22 @@ def main():
     if not sims:
         sys.exit("no simulation case found")
 
-    h_mm = sims[0]["info"]["well_height"] * 1e3
-    all_T = np.concatenate([T for _, T in exp_frames] + [s["T"].ravel() for s in sims]) - C2K
+    # plotted height: the water plus 1 mm (the gas is not measured)
+    y_top = max([y.max() for y, _ in exp_frames if y.size]
+                + [s["level"].max() * 1e3 for s in sims])
+    h_mm = min(y_top + 1.0, sims[0]["info"]["well_height"] * 1e3)
+    sim_T = [s["T"][:, s["zc"] < h_mm].ravel() for s in sims]
+    all_T = np.concatenate([T for _, T in exp_frames] + sim_T) - C2K
     t_range = (np.floor(all_T.min()) - 0.5, np.ceil(all_T.max()) + 0.5)
 
     results = [compare(s, exp_t, exp_frames, args.max_dt) for s in sims]
     for sim, res in zip(sims, results):
         if len(res["times"]) == 0:
             sys.exit("%s: no simulation time matches an experiment frame" % sim["label"])
-        print("%s: %d times compared; at t = %g s RMS water %.2f K, gas %.2f K; "
-              "mean (sim - exp) water %+.2f K, gas %+.2f K"
-              % (sim["label"], len(res["times"]), res["times"][-1],
-                 res["water"]["rms"][-1], res["gas"]["rms"][-1],
-                 res["water"]["bias"][-1], res["gas"]["bias"][-1]))
+        print("%s: %d times compared; at t = %g s in the water: mean (sim - exp) %+.2f K, "
+              "RMS %.2f K, largest %.2f K (%d cells)"
+              % (sim["label"], len(res["times"]), res["times"][-1], res["bias"][-1],
+                 res["rms"][-1], res["max_abs"][-1], res["n"][-1]))
 
     args.out.mkdir(parents=True, exist_ok=True)
     plot_snapshots(exp_t, exp_frames, sims, h_mm, t_range, args.snap_times,

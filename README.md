@@ -172,11 +172,12 @@ python3 compare_experiment.py --y-offset -0.2       # shift the measured heights
 python3 compare_experiment.py --cases case_open --labels open
 ```
 
-The simulated temperature in the cell column on the well axis is compared with the
-measurement, which is averaged over the height of each simulation cell. Outputs:
-`profiles_snapshots.png` (profiles at several times), `profiles.gif`, `error_vs_time.png`
-(mean and RMS difference simulation - experiment, water and gas separately, split at the
-simulated water surface), `point_temperatures.png` (T vs time at fixed heights) and the
+Only the water is measured. The simulated temperature in the cell column on the well
+axis is compared with the measurement, averaged over the height of each simulation cell,
+in the cells that lie completely below the simulated water surface; the simulated gas is
+not used. Outputs: `profiles_snapshots.png` (profiles at several times), `profiles.gif`,
+`error_vs_time.png` (mean, RMS and largest difference simulation - experiment in the
+water), `point_temperatures.png` (T vs time at fixed heights in the water) and the
 CSV files `profiles_compared.csv`, `errors_vs_time.csv`, `point_temperatures.csv`.
 The measurement folder is listed in `.gitignore` and is not uploaded.
 
